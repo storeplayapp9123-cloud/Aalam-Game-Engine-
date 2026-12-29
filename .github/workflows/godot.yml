@@ -1,0 +1,74 @@
+name: Build Godot Engine
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Mera repo lo
+        uses: actions/checkout@v4
+        with:
+          path: main
+
+      - name: Godot repo lo
+        uses: actions/checkout@v4
+        with:
+          repository: godotengine/godot
+          ref: 4.3-stable
+          path: godot-src
+
+      - name: Demo projects lo
+        uses: actions/checkout@v4
+        with:
+          repository: godotengine/godot-demo-projects
+          path: demos
+
+      - name: Java 17 lagao
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: SCons aur NDK lagao
+        run: |
+          python3 -m pip install scons
+          yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses > /dev/null
+          $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "ndk;23.2.8568313" "cmake;3.22.1"
+          echo "ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/23.2.8568313" >> $GITHUB_ENV
+
+      - name: Engine banao
+        working-directory: godot-src
+        run: |
+          scons platform=android target=template_release arch=arm32 -j$(nproc)
+          scons platform=android target=template_release arch=arm64 -j$(nproc)
+          scons platform=android target=template_debug arch=arm32 -j$(nproc)
+          scons platform=android target=template_debug arch=arm64 generate_apk=yes -j$(nproc)
+
+      - name: Repo me commit karo
+        run: |
+          OUT=main/godot-out
+          rm -rf $OUT
+          mkdir -p $OUT/bin $OUT/demos
+          cp -r godot-src/bin/. $OUT/bin/
+          cp -r godot-src/thirdparty $OUT/
+          cp godot-src/LICENSE.txt godot-src/COPYRIGHT.txt $OUT/
+          cp -r demos/. $OUT/demos/
+          rm -rf $OUT/demos/.git $OUT/demos/.github
+
+          find $OUT -type f -size +95M | while read -r f; do
+            split -b 95M "$f" "$f.part-"
+            rm "$f"
+          done
+
+          cd main
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add -f godot-out
+          git diff --cached --quiet || git commit -m "Godot engine files add kiye"
+          git pull --rebase
+          git push
